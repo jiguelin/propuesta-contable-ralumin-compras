@@ -246,3 +246,18 @@ def test_almacen_cache_y_reconexion(tmp_path):
     assert b.leer('sesion:2026-10') == {'n': 2} and Almacen(ruta_sqlite=ruta).leer('sesion:2026-10') == {'n': 2}
     b.borrar('sesion:2026-10')
     assert b.leer('sesion:2026-10') is None and b.claves('maestro') == ['maestro:diario']
+
+
+def test_almacen_url_de_neon():
+    from motor.almacen import ErrorAlmacen
+    import pytest
+    for texto in ("psql 'postgresql://u:p@ep-x.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require'",
+                  ' postgresql://u:p@ep-x.us-east-2.aws.neon.tech/neondb?sslmode=require '):
+        try:
+            Almacen(url=texto)
+        except ErrorAlmacen:
+            pass                                       # no hay red: lo que importa es que no cae a SQLite
+        else:
+            raise AssertionError('debió intentar Postgres')
+    with pytest.raises(ErrorAlmacen):
+        Almacen(url='neondb_owner:clave@ep-x.neon.tech')   # cadena incompleta: error claro, no SQLite en silencio
