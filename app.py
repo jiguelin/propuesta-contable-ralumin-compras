@@ -49,7 +49,25 @@ def secreto(clave: str, defecto: str = '') -> str:
         v = st.secrets.get(clave)
     except Exception:
         v = None
-    return v or os.environ.get(clave) or defecto
+    v = v or os.environ.get(clave) or defecto
+    return v.strip() if isinstance(v, str) else v
+
+
+def url_base_datos() -> str:
+    """DATABASE_URL, o los otros nombres con que Neon/Streamlit la suelen guardar."""
+    for k in ('DATABASE_URL', 'database_url', 'NEON_DATABASE_URL', 'POSTGRES_URL', 'DATABASE_URL_UNPOOLED'):
+        v = secreto(k)
+        if v:
+            return v
+    try:
+        con = st.secrets.get('connections', {})
+        for nombre in ('neon', 'postgresql', 'postgres'):
+            v = con.get(nombre, {}).get('url')
+            if v:
+                return str(v).strip()
+    except Exception:
+        pass
+    return ''
 
 
 # ----------------------------------------------------------------------------- clave de acceso
@@ -76,7 +94,7 @@ def almacen(url: str, version: str) -> Almacen:
 
 
 try:
-    ALM = almacen(secreto('DATABASE_URL'), __version__)
+    ALM = almacen(url_base_datos(), __version__)
 except ErrorAlmacen as ex:
     st.error('No se pudo conectar con la base de datos (DATABASE_URL en los secrets de Streamlit). Revise que esté completa, '
              'entre comillas y sin espacios, tal como la copió de Neon. Detalle: ' + str(ex))
@@ -206,6 +224,8 @@ if (S.xml or S.excel) and not S.filas:
 
 # ----------------------------------------------------------------------------- barra lateral: maestros
 with st.sidebar:
+    st.markdown(f"<span class='pequeno'>{'💾 Guardado en Neon: ' + ALM.descripcion if ALM.persistente else '⚠️ Sin Neon: se borra al reiniciar'}"
+                "</span>", unsafe_allow_html=True)
     st.markdown('**Maestros**')
     st.markdown(f"<span class='pequeno'>Plan: {INFO.get('plan', '⚠️ falta')}<br>Entidades: {INFO.get('entidades', '⚠️ falta')}<br>"
                 f"Diario: {INFO.get('diario', '⚠️ falta')}<br>Tipo de cambio: {', '.join(M.tc.meses_cargados()) or '⚠️ falta'}<br>"
@@ -292,12 +312,20 @@ with st.sidebar:
             st.session_state['periodo'] = st.session_state['sesion'].periodo
             reprocesar()
             st.rerun()
-        if not ALM.persistente:
-            st.warning('Almacén local (SQLite): en Streamlit Cloud se borra al reiniciar. Configure DATABASE_URL (Postgres) '
-                       'o descargue el respaldo al terminar.')
+        st.markdown('**Qué está guardado en la base**')
+        try:
+            res = ALM.resumen()
+            st.dataframe(pd.DataFrame(res, columns=['Dato', 'KB', 'Guardado']), hide_index=True, width='stretch',
+                         height=min(320, 38 + 35 * len(res)))
+        except Exception as ex:
+            st.caption(f'No se pudo leer el resumen: {ex}')
 
 # ----------------------------------------------------------------------------- cabecera y avance
 st.title('Compras Ralumin')
+if not ALM.persistente:
+    st.error('⚠️ **No está conectado a Neon:** el plan, las entidades, el Diario, el tipo de cambio y el trabajo del mes se guardan solo en el '
+             'disco de Streamlit y **se borran al reiniciar o actualizar el app**. Falta `DATABASE_URL` en Streamlit → Settings → Secrets '
+             '(la cadena `postgresql://…neon.tech/neondb?sslmode=require` que da Neon en **Connect**).')
 av = S.avance()
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric('Comprobantes del mes', av['total'])
@@ -523,9 +551,14 @@ with tab_prop:
 
         vista = [f for f in pend if pasa(f)]
         sel = st.session_state.setdefault('sel', set())
-        sel &= {f.id for f in pend}
+        # La selección es siempre lo que se ve: al cambiar el grupo, la búsqueda o un filtro, las filas que quedan fuera se
+        # desmarcan. Antes seguían marcadas sin verse y entraban al bloque (136 en vez de las 36 de Lima Expresa).
+        fuera = sel - {f.id for f in vista}
+        if fuera:
+            sel -= fuera
+            st.session_state['editor_v'] = st.session_state.get('editor_v', 0) + 1
         b1, b2, b3, _ = st.columns([1.6, 1.4, 1.2, 3])
-        if b1.button(f'☑️ Seleccionar visibles ({len(vista)})'):
+        if b1.button(f'☑️ Seleccionar todas las de la tabla ({len(vista)})'):
             sel |= {f.id for f in vista}
             st.session_state['editor_v'] = st.session_state.get('editor_v', 0) + 1
             st.rerun()
@@ -567,7 +600,7 @@ with tab_prop:
 
         # ---- acciones sobre la selección ----
         sel_filas = [S.filas[i] for i in sel if i in S.filas]
-        st.markdown(f'**Seleccionadas: {len(sel_filas)}**' + (f" · S/ {sum(f.total for f in sel_filas if f.c.moneda_codigo != 'USD'):,.2f}"
+        st.markdown(f'**Seleccionadas: {len(sel_filas)} de {len(vista)} en la tabla**' + (f" · S/ {sum(f.total for f in sel_filas if f.c.moneda_codigo != 'USD'):,.2f}"
                                                                f" · US$ {sum(f.total for f in sel_filas if f.c.moneda_codigo == 'USD'):,.2f}"
                                                                f" · 🔴 {sum(1 for f in sel_filas if f.nivel == 'rojo')}" if sel_filas else ''))
         if sel_filas:
@@ -620,7 +653,7 @@ with tab_prop:
                 grupos_sel = {f.d.grupo for f in sel_filas}
                 if len(grupos_sel) == 1:
                     sugerido = cfg.GRUPO_NOMBRE.get(next(iter(grupos_sel)), '')
-                nombre = st.text_input('Nombre del bloque', value=sugerido, key='acc_nom')
+                nombre = st.text_input('Nombre del bloque', value=sugerido, key=f'acc_nom_{sugerido}')
                 if st.button(f'📦 Crear bloque con {len(sel_filas)} comprobante(s)', type='primary'):
                     try:
                         b = S.crear_bloque(list(sel), nombre, M)

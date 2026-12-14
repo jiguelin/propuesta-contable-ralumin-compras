@@ -31,6 +31,8 @@ Basado en el motor de [Propuesta Contable de Compras](https://github.com/jigueli
 
 Semáforo: 🟢 listo · 🟡 revisar · 🔴 no deja crear el bloque hasta corregirlo.
 
+**La selección es lo que se ve en la tabla:** al cambiar de grupo, buscar o filtrar, las filas que quedan fuera se desmarcan. El contador dice «Seleccionadas: N de M en la tabla» y el bloque se crea solo con esas N.
+
 ## Sin XML: el Excel de comprobantes
 
 Cuando no se pueden descargar los XML, se sube un Excel con el **mismo orden de columnas que la plantilla de Contasis** (A–AX),
@@ -91,6 +93,9 @@ importe retenido, estado) y sus facturas, y las cruza con las compras cargadas d
   En la barra lateral se puede descargar y restaurar un respaldo JSON de la sesión.
 - Con Postgres, el app guarda en memoria lo que ya leyó y reutiliza una sola conexión (se reconecta sola si la base se
   apagó por falta de uso), así un clic no vuelve a bajar el Diario ni el plan desde internet.
+- Arriba de la barra lateral dice «💾 Guardado en Neon» o «⚠️ Sin Neon». Sin Neon aparece además un aviso rojo en la página.
+  En **Opciones y respaldo → Qué está guardado en la base** se ve cada dato guardado (plan, entidades, Diario, TC, padrones,
+  sesiones de cada mes) y su fecha. El app acepta la cadena de Neon aunque se pegue con el `psql '…'` delante.
 
 ### Postgres gratis con Neon (recomendado)
 
@@ -119,7 +124,7 @@ ANTHROPIC_API_KEY = "sk-ant-..."    # opcional: IA solo en casos dudosos
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
-python -m pytest -q          # 24 pruebas con datos ficticios
+python -m pytest -q          # 25 pruebas con datos ficticios
 ```
 
 ## Estructura

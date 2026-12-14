@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 from datetime import datetime
@@ -35,13 +36,19 @@ class ErrorAlmacen(RuntimeError):
 class Almacen:
     def __init__(self, url: str | None = None, ruta_sqlite: str | None = None):
         self.url = (url or os.environ.get('DATABASE_URL') or '').strip()
+        # Neon → Connect muestra a veces la cadena dentro de un comando: psql 'postgresql://…'. Se toma solo la URL.
+        m = re.search(r'postgres(?:ql)?://[^\s\'"]+', self.url)
+        if m:
+            self.url = m.group(0)
         self.tipo = 'sqlite'
         if self.url.startswith(('postgres://', 'postgresql://')):
             try:
                 import psycopg2  # noqa: F401
-                self.tipo = 'postgres'
-            except ImportError:
-                self.tipo = 'sqlite'
+            except ImportError as ex:          # con DATABASE_URL nunca se cae en silencio a SQLite (se perdería todo al reiniciar)
+                raise ErrorAlmacen('falta el paquete psycopg2-binary (requirements.txt)') from ex
+            self.tipo = 'postgres'
+        elif self.url:
+            raise ErrorAlmacen('DATABASE_URL debe empezar con postgresql:// (cópiela completa desde Neon → Connect)')
         if self.tipo == 'sqlite':
             ruta = ruta_sqlite or os.environ.get('RALUMIN_DB') or str(Path(__file__).resolve().parent.parent / 'datos' / 'ralumin.db')
             Path(ruta).parent.mkdir(parents=True, exist_ok=True)
@@ -66,6 +73,11 @@ class Almacen:
             return f'Postgres ({urlparse(self.url).hostname})'
         except Exception:
             return 'Postgres'
+
+    def resumen(self) -> list[tuple[str, int, str]]:
+        """(clave, tamaño en KB, última actualización) de todo lo guardado, para mostrar qué hay en la base."""
+        filas = self._ejecutar('SELECT clave, LENGTH(valor), actualizado FROM ralumin_kv ORDER BY clave', (), todos=True)
+        return [(c, round((n or 0) / 1024), (a or '')[:16].replace('T', ' ')) for c, n, a in filas]
 
     # ------------------------------------------------------------------ conexión
     def _conectar(self):
