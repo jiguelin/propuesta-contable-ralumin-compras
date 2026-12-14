@@ -29,7 +29,11 @@ Basado en el motor de [Propuesta Contable de Compras](https://github.com/jigueli
 4. **3 · Bloques:** descargar el Excel del bloque, importarlo en Contasis y confirmar: con el botón o subiendo el Diario
    actualizado (el app marca solo lo que ya entró). Si algo falló: **Devolver a pendiente**.
 
-Semáforo: 🟢 listo · 🟡 revisar · 🔴 no deja crear el bloque hasta corregirlo.
+Semáforo: 🟢 listo · 🟡 revisar · 🔴 no deja crear el bloque hasta corregirlo. La columna **Por qué** dice el motivo.
+- 🟡 pasa a 🟢 al marcar **Revisado** (lo vi con el documento) o al **editar la fila** (cuenta, pago, grupo, retención, glosa…):
+  el aviso queda como nota con ✓.
+- 🔴 solo se va corrigiendo la causa (cuenta que no existe o con subcuentas, falta TC, retención al crédito, 4212 al contado…).
+- **Cuenta gasto** y **Cuenta pago** se eligen de la lista del plan: clic en la celda, escribir el código o parte del nombre y elegir.
 
 **La selección es lo que se ve en la tabla:** al cambiar de grupo, buscar o filtrar, las filas que quedan fuera se desmarcan. El contador dice «Seleccionadas: N de M en la tabla» y el bloque se crea solo con esas N.
 
@@ -124,7 +128,7 @@ ANTHROPIC_API_KEY = "sk-ant-..."    # opcional: IA solo en casos dudosos
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
-python -m pytest -q          # 25 pruebas con datos ficticios
+python -m pytest -q          # 26 pruebas con datos ficticios
 ```
 
 ## Estructura

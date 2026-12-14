@@ -110,6 +110,7 @@ class Fila:
     d: Decision
     avisos: list[str] = field(default_factory=list)
     nivel: str = 'ok'                  # ok | amarillo | rojo
+    motivos_rojo: list[str] = field(default_factory=list)
     retencion_sugerida: bool = False
     retencion_calculada: float = 0.0
     retencion_exclusion: str = ''
@@ -396,8 +397,10 @@ class Sesion:
                 sumas[(f.c.ruc_emisor, f.d.fecha_pago)] += f.total_soles
         for f in self.filas.values():
             d, c = f.d, f.c
-            f.avisos = []
-            rojo = amarillo = False
+            f.avisos = []                       # informativos (no cambian el color)
+            rojos: list[str] = []               # 🔴 hay que corregirlos: no dejan crear el bloque
+            amarillos: list[str] = []           # 🟡 hay que mirarlos: "Revisado" (o editar la fila) los da por vistos
+            rojo_, amarillo_ = rojos.append, amarillos.append
             if d.estado == 'excluido':
                 f.nivel = 'ok'
                 continue
@@ -414,94 +417,72 @@ class Sesion:
                 d.retencion_monto = f.retencion_calculada if d.retencion else 0.0
             if f.retencion_sugerida and not d.retencion and not d.motivo_no_retencion:
                 if hay_reporte:
-                    amarillo = True
-                    f.avisos.append(f'Por la regla de los S/ 700 tendría retención (S/ {f.retencion_calculada:,.2f}), pero no aparece en los '
+                    amarillo_(f'Por la regla de los S/ 700 tendría retención (S/ {f.retencion_calculada:,.2f}), pero no aparece en los '
                                     'comprobantes de retención del mes: no se marca. Si sí se retuvo, márquela y ponga el comprobante.')
                 else:
-                    rojo = True
-                    f.avisos.append(f'Cumple las reglas de retención (S/ {f.retencion_calculada:,.2f}) pero no está marcada: márquela o indique el motivo.')
+                    rojo_(f'Cumple las reglas de retención (S/ {f.retencion_calculada:,.2f}) pero no está marcada: márquela o indique el motivo.')
             if d.retencion:
                 if d.condicion == 'CRE' or d.cuenta_pago.startswith('4212'):
-                    rojo = True
                     if d.retencion_serie and d.fecha_pago and d.fecha_pago == c.fecha_emision:
-                        f.avisos.append(f'El comprobante de retención {d.retencion_serie}-{d.retencion_numero} muestra que se pagó el mismo día de la '
+                        rojo_(f'El comprobante de retención {d.retencion_serie}-{d.retencion_numero} muestra que se pagó el mismo día de la '
                                         'emisión: parece contado. Cambie Cond a CON y la cuenta de pago a la 104; si de verdad es crédito, '
                                         'desmarque la retención (va en el asiento de pago).')
                     else:
-                        f.avisos.append('Retención en una compra al crédito: se aplica al pagar (fuera de esta versión). Desmarque o cambie la cuenta de pago.')
+                        rojo_('Retención en una compra al crédito: se aplica al pagar (fuera de esta versión). Desmarque o cambie la cuenta de pago.')
                 if f.retencion_exclusion:
-                    amarillo = True
-                    f.avisos.append(f'Retención marcada, pero la regla la excluye: {f.retencion_exclusion}.')
+                    amarillo_(f'Retención marcada, pero la regla la excluye: {f.retencion_exclusion}.')
                 if d.retencion_serie and abs(d.retencion_monto - f.retencion_calculada) > 0.011:
                     # en dólares la retención se calcula con el TC del día de PAGO, no con el de la emisión:
                     # una diferencia pequeña es normal y manda el comprobante.
                     tolerancia = max(0.02, f.retencion_calculada * 0.05) if c.moneda_codigo == 'USD' else 0.011
                     if abs(d.retencion_monto - f.retencion_calculada) > tolerancia:
-                        rojo = True
-                        f.avisos.append(f'El comprobante de retención dice S/ {d.retencion_monto:,.2f} y el 3 % calculado es S/ {f.retencion_calculada:,.2f}.')
+                        rojo_(f'El comprobante de retención dice S/ {d.retencion_monto:,.2f} y el 3 % calculado es S/ {f.retencion_calculada:,.2f}.')
                     else:
                         f.avisos.append(f'Retención S/ {d.retencion_monto:,.2f} según el comprobante {d.retencion_serie}-{d.retencion_numero} '
                                         f'(el 3 % al TC de la emisión daría S/ {f.retencion_calculada:,.2f}: se usa el comprobante).')
                 if not d.retencion_serie:
-                    amarillo = True
-                    f.avisos.append('Retención sin comprobante de retención (serie-número): cárguelo o digítelo.')
+                    amarillo_('Retención sin comprobante de retención (serie-número): cárguelo o digítelo.')
                 if f.retencion_sugerida and not m.padron and not d.retencion_serie:   # con comprobante, la retención ya se hizo
-                    amarillo = True
-                    f.avisos.append('Verificar padrón: sin padrones SUNAT no se puede descartar buen contribuyente o agente.')
+                    amarillo_('Verificar padrón: sin padrones SUNAT no se puede descartar buen contribuyente o agente.')
                 if c.moneda_codigo == 'USD' and not d.retencion_serie:               # con comprobante, manda su importe en soles
-                    amarillo = True
-                    f.avisos.append('Retención en dólares: se calcula en soles al TC de la fecha de pago; revisar.')
+                    amarillo_('Retención en dólares: se calcula en soles al TC de la fecha de pago; revisar.')
             # ---- comisión ----
             if d.comision and not d.cuenta_pago.startswith('104'):
-                rojo = True
-                f.avisos.append('La comisión bancaria solo va con una cuenta de banco (104).')
+                rojo_('La comisión bancaria solo va con una cuenta de banco (104).')
             # ---- cuenta de gasto ----
             if not d.cuenta_gasto:
-                rojo = True
-                f.avisos.append('Falta la cuenta de gasto.')
+                rojo_('Falta la cuenta de gasto.')
             elif plan:
                 cu = plan.get(d.cuenta_gasto)
                 if not cu:
-                    rojo = True
-                    f.avisos.append(f'La cuenta de gasto {d.cuenta_gasto} no existe en el plan.')
+                    rojo_(f'La cuenta de gasto {d.cuenta_gasto} no existe en el plan.')
                 elif not cu.es_hoja:
-                    rojo = True
-                    f.avisos.append(f'La cuenta {d.cuenta_gasto} tiene subcuentas: use una de último nivel.')
+                    rojo_(f'La cuenta {d.cuenta_gasto} tiene subcuentas: use una de último nivel.')
                 if d.cuenta_gasto.startswith(('10', '40', '42')):
-                    rojo = True
-                    f.avisos.append('La cuenta de gasto no puede ser una 10, 40 o 42.')
+                    rojo_('La cuenta de gasto no puede ser una 10, 40 o 42.')
             if kb.cuenta_bloqueada(d.cuenta_gasto, cfg.REGLAS):
-                rojo = True
-                f.avisos.append(f'La cuenta {d.cuenta_gasto} está bloqueada (SUNAT no reconoce la 6399).')
+                rojo_(f'La cuenta {d.cuenta_gasto} está bloqueada (SUNAT no reconoce la 6399).')
             # ---- cuenta de pago ----
             cp = d.cuenta_pago
             if not cp:
-                rojo = True
-                f.avisos.append('Falta la cuenta de pago.')
+                rojo_('Falta la cuenta de pago.')
             else:
                 if not (cp.startswith(cfg.RAICES_PAGO) or cp == cfg.CUENTA_CREDITO):
-                    rojo = True
-                    f.avisos.append(f'La cuenta de pago {cp} no es válida: use 101x, 104xxx o 4212.')
+                    rojo_(f'La cuenta de pago {cp} no es válida: use 101x, 104xxx o 4212.')
                 if plan and not plan.existe(cp):
-                    rojo = True
-                    f.avisos.append(f'La cuenta de pago {cp} no existe en el plan.')
+                    rojo_(f'La cuenta de pago {cp} no existe en el plan.')
                 if cp == cfg.CUENTA_CREDITO and d.condicion == 'CON':
-                    rojo = True
-                    f.avisos.append('Compra al contado con 4212: al contado va directo a la cuenta 10 (1011, 1012 o la 104 del banco).')
+                    rojo_('Compra al contado con 4212: al contado va directo a la cuenta 10 (1011, 1012 o la 104 del banco).')
                 if cp.startswith(cfg.RAICES_PAGO) and d.condicion == 'CRE':
-                    amarillo = True
-                    f.avisos.append('El comprobante figura al crédito pero la cuenta de pago es una 10: confirme que se pagó al registrarla.')
+                    amarillo_('El comprobante figura al crédito pero la cuenta de pago es una 10: confirme que se pagó al registrarla.')
                 if cp.startswith(cfg.RAICES_PAGO) and es_cuenta_me(cp, plan) != (c.moneda_codigo == 'USD'):
-                    amarillo = True
-                    f.avisos.append(f'La cuenta {cp} es de otra moneda que la factura ({c.moneda_codigo}).')
+                    amarillo_(f'La cuenta {cp} es de otra moneda que la factura ({c.moneda_codigo}).')
             # ---- tipo de cambio ----
             if not f.p.tc:
-                rojo = True
-                f.avisos.append(f'Sin tipo de cambio SUNAT para {c.fecha_emision}: cargue el PDF del mes.')
+                rojo_(f'Sin tipo de cambio SUNAT para {c.fecha_emision}: cargue el PDF del mes.')
             # ---- periodo anterior ----
             if self.periodo and c.fecha_emision[:7] < self.periodo:
-                amarillo = True
-                f.avisos.append(f'Emitido en {c.fecha_emision[:7]} (periodo anterior): se registra en {self.periodo}. '
+                amarillo_(f'Emitido en {c.fecha_emision[:7]} (periodo anterior): se registra en {self.periodo}. '
                                 'Confirme que no esté ya registrado (con el Diario al día, el app lo detecta solo).')
             # ---- comprobante que vino del Excel (sin XML) ----
             if es_de_excel(c):
@@ -509,38 +490,46 @@ class Sesion:
                 if getattr(c, 'credito_por_historial', False) and not d.condicion_manual:
                     f.avisos.append('Crédito según el historial del proveedor (el Excel no trae la forma de pago): confírmelo con el documento.')
                 if mem and mem.detracciones.get(c.ruc_emisor) and not c.tiene_detraccion and c.tipo_codigo == '01':
-                    amarillo = True
-                    f.avisos.append('Este proveedor tuvo detracción en el Diario y el Excel no trae la constancia: revise el documento.')
+                    amarillo_('Este proveedor tuvo detracción en el Diario y el Excel no trae la constancia: revise el documento.')
                 if c.tipo_codigo in ('07', '08') and not c.doc_referencia:
-                    amarillo = True
-                    f.avisos.append('Nota sin documento de referencia en el Excel: complete el comprobante que modifica.')
+                    amarillo_('Nota sin documento de referencia en el Excel: complete el comprobante que modifica.')
                 if f.p.fuente not in ('memoria', 'regla') and not d.gasto_manual and not d.revisado and f.p.confianza >= 75:
-                    amarillo = True
-                    f.avisos.append('Sin XML ni historial del proveedor: la cuenta se propuso por el nombre; revísela con el documento.')
+                    amarillo_('Sin XML ni historial del proveedor: la cuenta se propuso por el nombre; revísela con el documento.')
             # ---- proveedor nuevo ----
             f.proveedor_nuevo = bool(m.entidades) and c.ruc_emisor not in m.entidades
             if f.proveedor_nuevo:
-                amarillo = True
-                f.avisos.append('Proveedor nuevo: no está en Entidades de Contasis; créelo antes de importar.')
+                amarillo_('Proveedor nuevo: no está en Entidades de Contasis; créelo antes de importar.')
             # ---- confianza de la cuenta propuesta (marcar "Revisado" = la persona la confirmó con el documento) ----
             if not d.gasto_manual and not d.revisado:
                 if f.p.confianza < 75:
-                    rojo = True
-                    f.avisos.append(f'Cuenta de gasto con baja confianza ({f.p.confianza} %): revisar.')
+                    rojo_(f'Cuenta de gasto con baja confianza ({f.p.confianza} %): revisar.')
                 elif f.p.confianza < 95:
-                    amarillo = True
+                    amarillo_(f'Cuenta de gasto propuesta con confianza media ({f.p.confianza} %): confírmela con el documento.')
             if d.reparto:
                 f.avisos.append(f'Reparto {cfg.PORCENTAJE_ADM:.0f}/{100 - cfg.PORCENTAJE_ADM:.0f}: va 100 % a {d.cuenta_gasto} y se ajusta con la hoja REPARTO 60-40.')
             # alertas del motor (detracción, IGV 10.5 %, activo fijo…)
             f.avisos.extend(a for a in f.p.alertas if 'tipo de cambio' not in a.lower()
                             and not (es_de_excel(c) and 'detalle de ítems' in a))
             self._glosa(f)
-            f.nivel = 'rojo' if rojo else ('amarillo' if amarillo else 'ok')
+            vistos = []
+            if d.revisado:                      # la persona lo revisó con el documento: lo amarillo queda como nota
+                vistos, amarillos = amarillos, []
+            f.avisos = ([f'🔴 {t}' for t in rojos] + [f'🟡 {t}' for t in amarillos] + [f'✓ {t}' for t in vistos] + f.avisos)
+            f.motivos_rojo = rojos
+            f.nivel = 'rojo' if rojos else ('amarillo' if amarillos else 'ok')
 
     # ------------------------------------------------------------------ edición
+    # Cambios que hace la persona sobre la propuesta: al tocarlos, la fila queda "Revisado" (la vio con el documento),
+    # salvo que en el mismo cambio desmarque Revisado.
+    CAMPOS_DE_REVISION = ('grupo', 'cuenta_gasto', 'cuenta_pago', 'reparto', 'condicion', 'retencion', 'retencion_monto', 'retencion_serie',
+                          'retencion_numero', 'motivo_no_retencion', 'comision', 'pago_agrupado', 'glosa')
+
     def editar(self, pid: str, m: Maestros, _evaluar: bool = True, **cambios):
         f = self.filas[pid]
         d = f.d
+        if 'revisado' not in cambios and any(k in self.CAMPOS_DE_REVISION and getattr(d, k, None) != (v.strip() if isinstance(v, str) else v)
+                                             for k, v in cambios.items()):
+            cambios['revisado'] = True
         if d.estado in ('exportado', 'contabilizado'):
             raise ValueError('Ese comprobante ya está en un bloque: devuélvalo a pendiente para editarlo.')
         for k, v in cambios.items():
@@ -613,8 +602,8 @@ class Sesion:
             raise ValueError(f'{len(no_pend)} comprobante(s) no están pendientes (ya exportados, contabilizados o excluidos).')
         rojos = [f for f in sel if f.nivel == 'rojo']
         if rojos:
-            raise ValueError(f'{len(rojos)} comprobante(s) en rojo: corríjalos antes de crear el bloque '
-                             f'(por ejemplo {rojos[0].c.serie_numero}: {rojos[0].avisos[0] if rojos[0].avisos else ""}).')
+            ej = '; '.join(f'{f.c.serie_numero}: {(f.motivos_rojo or [""])[0]}' for f in rojos[:3])
+            raise ValueError(f'{len(rojos)} comprobante(s) en rojo: corríjalos o quítelos de la selección antes de crear el bloque ({ej}).')
         normales = sorted([f for f in sel if not f.tiene_ajuste], key=_orden_archivador)
         ajustes = sorted([f for f in sel if f.tiene_ajuste], key=_orden_archivador)
         numero = max([b.numero for b in self.bloques] + [0]) + 1

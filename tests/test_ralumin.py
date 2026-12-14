@@ -261,3 +261,28 @@ def test_almacen_url_de_neon():
             raise AssertionError('debió intentar Postgres')
     with pytest.raises(ErrorAlmacen):
         Almacen(url='neondb_owner:clave@ep-x.neon.tech')   # cadena incompleta: error claro, no SQLite en silencio
+
+
+def test_editar_o_revisado_pasa_a_verde_y_rojo_sigue():
+    """Amarillo: se da por visto al marcar Revisado o al editar la fila. Rojo: solo se va corrigiéndolo."""
+    s = Sesion('2026-07')
+    s.agregar_xml([('a.xml', xml_factura(PROV_CAJA, 'FERRE SAC', 'F010-300', '2026-07-20', 800, items=[('BROCAS', 800)])),
+                   ('b.xml', xml_factura(PROV_CAJA, 'FERRE SAC', 'F010-301', '2026-07-20', 900, items=[('BROCAS', 900)]))])
+    m = maestros()
+    s.procesar(m)
+    a, b = fila(s, 'F010-300'), fila(s, 'F010-301')
+    s.editar(a.id, m, retencion=True)                         # retención sin comprobante → amarillo…
+    s.editar(a.id, m, revisado=False)
+    assert a.nivel == 'amarillo' and any(x.startswith('🟡 Retención sin comprobante') for x in a.avisos)
+    s.editar(a.id, m, revisado=True)                          # …Revisado → verde, el aviso queda como nota
+    assert a.nivel == 'ok' and any(x.startswith('✓ Retención sin comprobante') for x in a.avisos)
+    s.editar(b.id, m, retencion=True, glosa='COMPRA BROCAS - EFECTIVO - RETENCION')   # editar = revisado
+    assert b.d.revisado and b.nivel == 'ok'
+    s.editar(b.id, m, cuenta_gasto='9999999')                 # rojo: no se va con Revisado
+    assert b.nivel == 'rojo' and b.motivos_rojo == ['La cuenta de gasto 9999999 no existe en el plan.']
+    try:
+        s.crear_bloque([b.id], 'x', m)
+    except ValueError as ex:
+        assert 'F010-301: La cuenta de gasto 9999999 no existe en el plan.' in str(ex)
+    else:
+        raise AssertionError('no debía crear el bloque')

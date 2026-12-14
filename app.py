@@ -26,6 +26,7 @@ from motor.diario import construir_memoria, leer_diario
 from motor.exportar import excel_bloque, excel_mes, excel_revision_bloque
 from motor.ia import crear_ia
 from motor.maestros import ARCHIVOS, guardar_archivo, leer_archivo, leer_entidades, repo_es_privado, subir_a_github
+from motor import reglas as kb
 from motor.plan_cuentas import leer_plan_excel
 from motor.retenciones import leer_padron, leer_retenciones
 from motor.sesion import Maestros, Sesion
@@ -457,6 +458,22 @@ def opciones_pago() -> list[str]:
     return base
 
 
+def opciones_gasto() -> list[str]:
+    """Cuentas de último nivel del plan que pueden ir en el Debe (sin cuentas de orden, 10, 40, 42 ni las bloqueadas)."""
+    if not M.plan:
+        return []
+    return [c.codigo for c in M.plan.hojas()
+            if not c.codigo.startswith(('0', '10', '40', '42')) and not kb.cuenta_bloqueada(c.codigo, cfg.REGLAS)]
+
+
+def etiqueta_cuenta(codigo) -> str:
+    """'6031025 · MATERIALES AUXILIARES - Compras' (para escribir el código o el nombre y elegir del plan)."""
+    if not codigo or not isinstance(codigo, str):
+        return codigo or ''
+    cu = M.plan.get(codigo) if M.plan else None
+    return f'{codigo} · {cu.descripcion}' if cu else f'{codigo} · ⚠️ no está en el plan'
+
+
 def tabla(filas) -> pd.DataFrame:
     sel = st.session_state.setdefault('sel', set())
     reg = []
@@ -468,6 +485,7 @@ def tabla(filas) -> pd.DataFrame:
             'Total': round(f.total, 2), 'Cuenta gasto': d.cuenta_gasto, '60/40': d.reparto, 'Cuenta pago': d.cuenta_pago, 'Cond': d.condicion,
             'Retención': d.retencion, 'Ret. S/': round(d.retencion_monto or 0, 2), 'Comp. retención': f'{d.retencion_serie}-{d.retencion_numero}' if d.retencion_serie else '',
             'Comisión': round(d.comision or 0, 2), 'Pago agrupado': d.pago_agrupado, 'Revisado': d.revisado, 'Glosa': d.glosa,
+            'Por qué': next((a for a in f.avisos if a.startswith(('🔴', '🟡'))), ''),
             'Avisos': ' | '.join(f.avisos),
         })
     return pd.DataFrame(reg)
@@ -571,21 +589,34 @@ with tab_prop:
             st.session_state['editor_v'] = st.session_state.get('editor_v', 0) + 1
             st.rerun()
 
+        st.caption('🔴 hay que corregirlo (no deja crear el bloque) · 🟡 hay que mirarlo: marque **Revisado** o edite la fila y pasa a 🟢 · '
+                   'la columna **Por qué** dice el motivo.')
         df = tabla(vista)
+        # las cuentas que ya tiene la tabla se muestran aunque no estén en la lista (así se ve el error y se corrige)
+        ops_gasto = opciones_gasto()
+        ops_gasto += sorted({f.d.cuenta_gasto for f in vista if f.d.cuenta_gasto} - set(ops_gasto))
+        ops_pago = opciones_pago()
+        ops_pago += sorted({f.d.cuenta_pago for f in vista if f.d.cuenta_pago} - set(ops_pago))
         if df.empty:
             st.info('Nada pendiente con estos filtros.')
         else:
             editado = st.data_editor(
                 df, key=f'editor_{st.session_state.get("editor_v", 0)}', hide_index=True, width='stretch', height=min(640, 38 + 35 * len(df)),
-                column_order=['Sel', '', 'Grupo', 'Fecha', 'Comprobante', 'Origen', 'RUC', 'Proveedor', 'Mon', 'Total', 'Cuenta gasto', '60/40', 'Cuenta pago',
-                              'Cond', 'Retención', 'Ret. S/', 'Comp. retención', 'Comisión', 'Pago agrupado', 'Revisado', 'Glosa', 'Avisos'],
-                disabled=['', 'Fecha', 'Comprobante', 'Origen', 'RUC', 'Proveedor', 'Mon', 'Total', 'Avisos'],
+                column_order=['Sel', '', 'Revisado', 'Por qué', 'Grupo', 'Fecha', 'Comprobante', 'Origen', 'RUC', 'Proveedor', 'Mon', 'Total', 'Cuenta gasto',
+                              '60/40', 'Cuenta pago', 'Cond', 'Retención', 'Ret. S/', 'Comp. retención', 'Comisión', 'Pago agrupado', 'Glosa', 'Avisos'],
+                disabled=['', 'Por qué', 'Fecha', 'Comprobante', 'Origen', 'RUC', 'Proveedor', 'Mon', 'Total', 'Avisos'],
                 column_config={
                     'Sel': st.column_config.CheckboxColumn('Sel', width='small'),
+                    'Revisado': st.column_config.CheckboxColumn('Revisado', width='small',
+                                                                help='Lo revisé con el documento: lo amarillo pasa a verde. Se marca solo al editar la fila.'),
+                    'Por qué': st.column_config.TextColumn('Por qué', width='medium', help='Lo que tiene la fila en rojo o amarillo. Todo, en Avisos.'),
                     'Grupo': st.column_config.SelectboxColumn('Grupo', options=[g.nombre for g in cfg.GRUPOS], width='medium'),
                     'Total': st.column_config.NumberColumn('Total', format='%.2f'),
-                    'Cuenta gasto': st.column_config.TextColumn('Cuenta gasto', help='Cuenta de último nivel del plan (Debe, columna AF).'),
-                    'Cuenta pago': st.column_config.SelectboxColumn('Cuenta pago', options=opciones_pago(), help='Haber, columna AH.'),
+                    'Cuenta gasto': st.column_config.SelectboxColumn(
+                        'Cuenta gasto', options=ops_gasto, format_func=etiqueta_cuenta, width='large',
+                        help='Escriba el código o parte del nombre y elija una cuenta de último nivel del plan (Debe, columna AF).'),
+                    'Cuenta pago': st.column_config.SelectboxColumn('Cuenta pago', options=ops_pago, format_func=etiqueta_cuenta, width='medium',
+                                                                    help='Haber, columna AH.'),
                     'Cond': st.column_config.SelectboxColumn('Cond', options=['CON', 'CRE'], width='small'),
                     'Ret. S/': st.column_config.NumberColumn('Ret. S/', format='%.2f', min_value=0.0),
                     'Comp. retención': st.column_config.TextColumn('Comp. retención', help='Serie-número del comprobante de retención, p. ej. E001-989'),
@@ -606,16 +637,17 @@ with tab_prop:
         if sel_filas:
             a1, a2, a3, a4 = st.columns(4)
             with a1:
-                cp = st.selectbox('Cuenta de pago', opciones_pago(), key='acc_cp')
+                cp = st.selectbox('Cuenta de pago', opciones_pago(), format_func=etiqueta_cuenta, key='acc_cp')
                 if st.button('Poner cuenta de pago'):
                     S.aplicar_a(list(sel), M, cuenta_pago=cp)
                     guardar_sesion(S)
                     st.session_state['editor_v'] = st.session_state.get('editor_v', 0) + 1
                     st.rerun()
             with a2:
-                cg = st.text_input('Cuenta de gasto', key='acc_cg')
-                if st.button('Poner cuenta de gasto') and cg.strip():
-                    S.aplicar_a(list(sel), M, cuenta_gasto=cg.strip())
+                cg = st.selectbox('Cuenta de gasto', opciones_gasto(), index=None, format_func=etiqueta_cuenta, key='acc_cg',
+                                  placeholder='Escriba código o nombre de la cuenta')
+                if st.button('Poner cuenta de gasto') and cg:
+                    S.aplicar_a(list(sel), M, cuenta_gasto=cg)
                     guardar_sesion(S)
                     st.session_state['editor_v'] = st.session_state.get('editor_v', 0) + 1
                     st.rerun()
