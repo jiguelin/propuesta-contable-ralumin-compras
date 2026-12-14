@@ -82,7 +82,7 @@ importe retenido, estado) y sus facturas, y las cruza con las compras cargadas d
 | Peajes | Una sola cuenta: **6315095**, sin reparto (la 6315094 del historial se propone como 6315095). |
 | Reparto 60/40 | Suministros, combustible, telefonía y demás cuentas 094/095: se importa 100 % en la 094 y la hoja REPARTO 60-40 dice cómo partirla (hasta validar la prueba T3). |
 | Retención | Ralumin es agente de retención: se marca sola (3 % del total) si la suma del mismo proveedor pagada en la misma fecha supera S/ 700, salvo exclusiones SUNAT (exonerada/inafecta, buen contribuyente, agente de retención o de percepción, detracción, boletas, recibos de luz/agua, liquidaciones de compra). |
-| Comisión bancaria | Se escribe el monto en la fila (solo con cuenta 104). |
+| Comisión bancaria | Se escribe el monto en la celda **Comisión** de cada fila (o en varias con la acción «Poner comisión»); queda guardado. Solo con cuenta 104. |
 | Ajustes de pago | Las filas con retención o comisión van al final del Excel del bloque; la hoja AJUSTES DE PAGO dice qué agregar en cada asiento: 6391094 al Debe, 401141 al Haber y el monto final de la cuenta 10 (= total − retención + comisión). |
 | Tipo de cambio | TC venta SUNAT de la fecha de emisión (PDF del mes); si falta, no se puede crear el bloque. |
 | 6399 | Nunca se propone (SUNAT solo reconoce 6391 y 6392 en la 639). |
@@ -128,7 +128,7 @@ ANTHROPIC_API_KEY = "sk-ant-..."    # opcional: IA solo en casos dudosos
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
-python -m pytest -q          # 26 pruebas con datos ficticios
+python -m pytest -q          # 27 pruebas con datos ficticios
 ```
 
 ## Estructura

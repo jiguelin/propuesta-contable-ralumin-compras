@@ -286,3 +286,17 @@ def test_editar_o_revisado_pasa_a_verde_y_rojo_sigue():
         assert 'F010-301: La cuenta de gasto 9999999 no existe en el plan.' in str(ex)
     else:
         raise AssertionError('no debía crear el bloque')
+
+
+def test_comision_por_fila_queda_guardada():
+    import json
+    s, m = sesion(xml_factura(PROV_MAT, 'MATERIALES SAC', 'E001-400', '2026-07-21', 1000, items=[('FIERRO', 1000)]),
+                  xml_factura(PROV_CAJA, 'FERRE SAC', 'F010-401', '2026-07-21', 50, items=[('BROCAS', 50)]))
+    banco, caja = fila(s, 'E001-400'), fila(s, 'F010-401')
+    s.editar(banco.id, m, cuenta_pago='104103', comision=4.3)
+    assert banco.d.comision == 4.3 and banco.d.revisado and 'BANCARIO' in banco.d.glosa and not banco.motivos_rojo
+    s2 = Sesion.desde_dict(json.loads(json.dumps(s.a_dict())))        # lo que se guarda en Neon
+    s2.procesar(m)
+    assert fila(s2, 'E001-400').d.comision == 4.3
+    s.editar(caja.id, m, cuenta_pago='1011', comision=2.0)            # efectivo: no lleva comisión bancaria
+    assert caja.nivel == 'rojo' and caja.motivos_rojo == ['La comisión bancaria solo va con una cuenta de banco (104).']
