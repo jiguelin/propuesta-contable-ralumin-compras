@@ -482,13 +482,17 @@ def tabla(filas) -> pd.DataFrame:
         reg.append({
             'id': f.id, 'Sel': f.id in sel, '': f.semaforo, 'Grupo': cfg.GRUPO_NOMBRE.get(d.grupo, d.grupo), 'Fecha': c.fecha_emision,
             'Comprobante': c.serie_numero, 'Origen': f.origen, 'RUC': c.ruc_emisor, 'Proveedor': c.nombre_emisor[:40], 'Mon': 'US$' if c.moneda_codigo == 'USD' else 'S/',
-            'Total': round(f.total, 2), 'Cuenta gasto': d.cuenta_gasto, '60/40': d.reparto, 'Cuenta pago': d.cuenta_pago, 'Cond': d.condicion,
-            'Retención': d.retencion, 'Ret. S/': round(d.retencion_monto or 0, 2), 'Comp. retención': f'{d.retencion_serie}-{d.retencion_numero}' if d.retencion_serie else '',
-            'Comisión': round(d.comision or 0, 2), 'Pago agrupado': d.pago_agrupado, 'Revisado': d.revisado, 'Glosa': d.glosa,
+            'Total': float(round(f.total, 2)), 'Cuenta gasto': d.cuenta_gasto, '60/40': d.reparto, 'Cuenta pago': d.cuenta_pago, 'Cond': d.condicion,
+            'Retención': d.retencion, 'Ret. S/': float(round(d.retencion_monto or 0.0, 2)), 'Comp. retención': f'{d.retencion_serie}-{d.retencion_numero}' if d.retencion_serie else '',
+            'Comisión': float(round(d.comision or 0.0, 2)), 'Pago agrupado': d.pago_agrupado, 'Revisado': d.revisado, 'Glosa': d.glosa,
             'Por qué': next((a for a in f.avisos if a.startswith(('🔴', '🟡'))), ''),
             'Avisos': ' | '.join(f.avisos),
         })
-    return pd.DataFrame(reg)
+    df = pd.DataFrame(reg)
+    for col in ('Total', 'Ret. S/', 'Comisión'):     # siempre con decimales, aunque todas valgan 0 (si no, no deja escribir 4.30)
+        if col in df:
+            df[col] = df[col].astype('float64')
+    return df
 
 
 def aplicar_edicion(original: pd.DataFrame, editado: pd.DataFrame) -> int:
@@ -505,7 +509,7 @@ def aplicar_edicion(original: pd.DataFrame, editado: pd.DataFrame) -> int:
             va, vb = a[col], b[col]
             if (pd.isna(vb) and pd.isna(va)) or va == vb:
                 continue
-            cambios[campo] = (float(vb) if campo in ('retencion_monto', 'comision') else (bool(vb) if isinstance(va, (bool,)) or campo in
+            cambios[campo] = (round(float(vb if not pd.isna(vb) else 0.0), 2) if campo in ('retencion_monto', 'comision') else (bool(vb) if isinstance(va, (bool,)) or campo in
                               ('reparto', 'retencion', 'pago_agrupado', 'revisado') else str(vb or '')))
         if a['Grupo'] != b['Grupo']:
             cambios['grupo'] = GRUPO_ID.get(b['Grupo'], b['Grupo'])
@@ -618,9 +622,10 @@ with tab_prop:
                     'Cuenta pago': st.column_config.SelectboxColumn('Cuenta pago', options=ops_pago, format_func=etiqueta_cuenta, width='medium',
                                                                     help='Haber, columna AH.'),
                     'Cond': st.column_config.SelectboxColumn('Cond', options=['CON', 'CRE'], width='small'),
-                    'Ret. S/': st.column_config.NumberColumn('Ret. S/', format='%.2f', min_value=0.0),
+                    'Ret. S/': st.column_config.NumberColumn('Ret. S/', format='%.2f', min_value=0.0, step=0.01),
                     'Comp. retención': st.column_config.TextColumn('Comp. retención', help='Serie-número del comprobante de retención, p. ej. E001-989'),
-                    'Comisión': st.column_config.NumberColumn('Comisión', format='%.2f', min_value=0.0, help='Comisión bancaria de la transferencia.'),
+                    'Comisión': st.column_config.NumberColumn('Comisión', format='%.2f', min_value=0.0, step=0.01,
+                                                              help='Comisión bancaria de esta transferencia (S/). Solo con cuenta de pago 104. Queda guardada.'),
                     'Glosa': st.column_config.TextColumn('Glosa', max_chars=60, width='large'),
                     'Avisos': st.column_config.TextColumn('Avisos', width='large'),
                 })
